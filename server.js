@@ -1,8 +1,25 @@
 const WebSocket = require('ws');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
 
-// Render sets the PORT environment variable automatically. Local fallback is 8081.
 const PORT = process.env.PORT || 8081;
-const wss = new WebSocket.Server({ port: PORT });
+
+// 1. Create a standard HTTP server to serve the index.html file to your TV/iPad
+const server = http.createServer((req, res) => {
+    // Always serve index.html no matter what route is accessed
+    fs.readFile(path.join(__dirname, 'index.html'), (err, data) => {
+        if (err) {
+            res.writeHead(500);
+            return res.end('Error loading index.html');
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(data);
+    });
+});
+
+// 2. Attach the WebSocket signaling server to the HTTP server
+const wss = new WebSocket.Server({ server });
 
 const rooms = {}; 
 
@@ -32,7 +49,7 @@ wss.on('connection', (ws) => {
                 }
             }
         } catch (error) {
-            console.error("Error processing incoming message:", error);
+            console.error("Error processing message:", error);
         }
     });
 
@@ -46,4 +63,7 @@ wss.on('connection', (ws) => {
     });
 });
 
-console.log(`Signaling server running on port ${PORT}`);
+// Start the unified server
+server.listen(PORT, () => {
+    console.log(`Unified Server running on port ${PORT}`);
+});
