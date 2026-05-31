@@ -33,12 +33,14 @@
     </div>
 
     <script>
-        // 🛠️ CONFIGURATION: Change 'your-app-name' to your actual Render app name after creating it
-        const RENDER_APP_URL = "your-app-name.onrender.com"; 
-
-        // Smart protocol router (local vs production deployment)
-        const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const wsUrl = isLocal ? 'ws://localhost:8081' : `wss://${RENDER_APP_URL}`;
+        // 🛠️ SMART CONFIGURATION: Dynamically switch protocols depending on your hosting URL
+        // If the URL uses https://, it connects to wss://. If it's http://, it connects to ws://.
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        
+        // Handles local testing (e.g. localhost:8081) vs Render production URLs completely automatically!
+        const wsUrl = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' 
+            ? 'ws://localhost:8081' 
+            : `${protocol}//${window.location.host}`;
         
         const ws = new WebSocket(wsUrl);
         let peerConnection;
@@ -59,21 +61,25 @@
         };
 
         ws.onmessage = async (message) => {
-            const data = JSON.parse(message.data);
-            
-            if (data.type === 'offer' && !isSender) {
-                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
-                const answer = await peerConnection.createAnswer();
-                await peerConnection.setLocalDescription(answer);
-                ws.send(JSON.stringify({ type: 'answer', answer, sessionId }));
-            } 
-            else if (data.type === 'answer' && isSender) {
-                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
-            } 
-            else if (data.type === 'candidate') {
-                if ((isSender && data.from === 'tv') || (!isSender && data.from === 'ipad')) {
-                    await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+            try {
+                const data = JSON.parse(message.data);
+                
+                if (data.type === 'offer' && !isSender) {
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+                    const answer = await peerConnection.createAnswer();
+                    await peerConnection.setLocalDescription(answer);
+                    ws.send(JSON.stringify({ type: 'answer', answer, sessionId }));
+                } 
+                else if (data.type === 'answer' && isSender) {
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+                } 
+                else if (data.type === 'candidate') {
+                    if ((isSender && data.from === 'tv') || (!isSender && data.from === 'ipad')) {
+                        await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+                    }
                 }
+            } catch (err) {
+                console.error("Error processing message parsing:", err);
             }
         };
 
@@ -119,7 +125,7 @@
                     ws.send(JSON.stringify({ type: 'offer', offer, sessionId }));
                 } catch (err) {
                     console.error(err);
-                    alert("Screen sharing failed.");
+                    alert("Screen sharing failed. Note: Ensure you are on a secure HTTPS connection or testing via localhost.");
                 }
             };
         }
