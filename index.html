@@ -3,51 +3,48 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>WebCast - Screen Mirroring</title>
+    <title>WebCast - Smart Remote Controller</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <style>
         body { font-family: system-ui, sans-serif; background: #0f172a; color: #fff; text-align: center; margin: 0; padding: 20px; }
-        video { width: 100%; max-width: 900px; border: 2px solid #334155; background: #000; border-radius: 12px; margin-top: 20px; }
+        #tv-frame { width: 100%; max-width: 1200px; height: 70vh; border: 3px solid #334155; border-radius: 12px; background: #000; margin-top: 20px; }
         #qr-container { margin: 30px auto; padding: 20px; background: white; width: 200px; border-radius: 12px; display: inline-block; }
         #qr-container img { margin: 0 auto; }
-        .btn { background: #3b82f6; color: white; border: none; padding: 14px 28px; font-size: 18px; border-radius: 8px; cursor: pointer; font-weight: bold; }
+        .btn { background: #3b82f6; color: white; border: none; padding: 14px 28px; font-size: 18px; border-radius: 8px; cursor: pointer; font-weight: bold; margin-top: 10px; }
         .btn:hover { background: #2563eb; }
+        .input-field { width: 80%; max-width: 500px; padding: 14px; font-size: 16px; border-radius: 8px; border: 2px solid #334155; background: #1e293b; color: #fff; margin-bottom: 10px; }
         .hidden { display: none; }
     </style>
 </head>
 <body>
 
-    <h1>📺 WebCast Live</h1>
+    <h1>📺 WebCast Controller</h1>
     <p id="status">Connecting to signaling server...</p>
     
     <div id="tv-view" class="hidden">
-        <h3>Scan this QR code with your iPad to start casting:</h3>
-        <div id="qr-container"></div>
-        <br>
-        <video id="remote-video" autoplay playsinline></video>
+        <div id="qr-setup">
+            <h3>Scan this QR code with your iPad to open the remote control:</h3>
+            <div id="qr-container"></div>
+        </div>
+        <iframe id="tv-frame" class="hidden" src="" frameborder="0" allowfullscreen></iframe>
     </div>
 
     <div id="sender-view" class="hidden">
-        <h3>Connected to TV</h3>
-        <button class="btn" id="start-cast-btn">Start Screen Share</button>
+        <h3>📱 iPad Web Remote</h3>
+        <p>Type any website link below to display it full-screen on your TV:</p>
+        <input type="text" id="cast-url-input" class="input-field" placeholder="https://example.com" value="https://wikipedia.org"><br>
+        <button class="btn" id="send-url-btn">Cast to TV</button>
     </div>
 
     <script>
-        // 🛠️ SMART CONFIGURATION: Dynamically switch protocols depending on your hosting URL
-        // If the URL uses https://, it connects to wss://. If it's http://, it connects to ws://.
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        
-        // Handles local testing (e.g. localhost:8081) vs Render production URLs completely automatically!
         const wsUrl = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' 
             ? 'ws://localhost:8081' 
             : `${protocol}//${window.location.host}`;
         
         const ws = new WebSocket(wsUrl);
-        let peerConnection;
         const sessionId = window.location.hash.substring(1) || Math.random().toString(36).substring(2, 9);
         const isSender = !!window.location.hash;
-
-        const config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
 
         ws.onopen = () => {
             document.getElementById('status').innerText = `Room Active: ${sessionId}`;
@@ -64,22 +61,18 @@
             try {
                 const data = JSON.parse(message.data);
                 
-                if (data.type === 'offer' && !isSender) {
-                    await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
-                    const answer = await peerConnection.createAnswer();
-                    await peerConnection.setLocalDescription(answer);
-                    ws.send(JSON.stringify({ type: 'answer', answer, sessionId }));
-                } 
-                else if (data.type === 'answer' && isSender) {
-                    await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
-                } 
-                else if (data.type === 'candidate') {
-                    if ((isSender && data.from === 'tv') || (!isSender && data.from === 'ipad')) {
-                        await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
-                    }
+                // When the TV receives a URL command from the iPad
+                if (data.type === 'cast-url' && !isSender) {
+                    const iframe = document.getElementById('tv-frame');
+                    const qrSetup = document.getElementById('qr-setup');
+                    
+                    iframe.src = data.url;
+                    iframe.classList.remove('hidden');
+                    qrSetup.classList.add('hidden'); // Hide the QR setup screen
+                    document.getElementById('status').innerText = `Displaying: ${data.url}`;
                 }
             } catch (err) {
-                console.error("Error processing message parsing:", err);
+                console.error("Error processing websocket message:", err);
             }
         };
 
@@ -89,44 +82,27 @@
             
             document.getElementById("qr-container").innerHTML = "";
             new QRCode(document.getElementById("qr-container"), castUrl);
-
-            peerConnection = new RTCPeerConnection(config);
-            
-            peerConnection.ontrack = (event) => {
-                document.getElementById('remote-video').srcObject = event.streams[0];
-                document.getElementById('qr-container').style.display = 'none';
-            };
-
-            peerConnection.onicecandidate = (event) => {
-                if (event.candidate) {
-                    ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate, sessionId, from: 'tv' }));
-                }
-            };
         }
 
         function initSender() {
             document.getElementById('sender-view').classList.remove('hidden');
             
-            document.getElementById('start-cast-btn').onclick = async () => {
-                peerConnection = new RTCPeerConnection(config);
-
-                peerConnection.onicecandidate = (event) => {
-                    if (event.candidate) {
-                        ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate, sessionId, from: 'ipad' }));
-                    }
-                };
-
-                try {
-                    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-                    stream.getTracks().forEach(track => peerConnection.addTrack(track, stream));
-
-                    const offer = await peerConnection.createOffer();
-                    await peerConnection.setLocalDescription(offer);
-                    ws.send(JSON.stringify({ type: 'offer', offer, sessionId }));
-                } catch (err) {
-                    console.error(err);
-                    alert("Screen sharing failed. Note: Ensure you are on a secure HTTPS connection or testing via localhost.");
+            document.getElementById('send-url-btn').onclick = () => {
+                let targetUrl = document.getElementById('cast-url-input').value.trim();
+                
+                // Simple formatting validation to ensure links have http protocols
+                if (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://')) {
+                    targetUrl = 'https://' + targetUrl;
                 }
+
+                // Send the text link command directly to the TV through the Render WebSocket server
+                ws.send(JSON.stringify({
+                    type: 'cast-url',
+                    url: targetUrl,
+                    sessionId: sessionId
+                }));
+                
+                alert("Sent to TV!");
             };
         }
     </script>
